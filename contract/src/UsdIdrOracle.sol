@@ -153,4 +153,24 @@ contract UsdIdrOracle is AccessControl {
 
         emit BoundsUpdate(newMinPrice, newMaxPrice, newMaxDeviationBps);
     }
+
+    function latestRoundData()
+        external
+        view
+        returns (
+            uint80 roundId,
+            int256 answer,
+            uint256 startedAt,
+            uint256 updatedAt,
+            uint80 anseweredInRound
+        )
+    {
+        return (
+            _latestRoundId,
+            _latestAnswer,
+            _latestUpdatedAt,
+            _latestUpdatedAt,
+            _latestRoundId
+        );
+    }
 }
