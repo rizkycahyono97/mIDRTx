@@ -159,4 +159,99 @@ contract UsdIdrOracleTest is Test {
         assertEq(answer, lowerPrice);
         assertEq(updatedAt, 1_700_001_200);
     }
+
+    function test_RevertWhen_UnauthorizedCallsUpdatePrice() public {
+        bytes32 updaterRole = oracle.ORACLE_UPDATER_ROLE();
+
+        vm.prank(attacker);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IAccessControl.AccessControlUnauthorizedAccount.selector,
+                attacker,
+                updaterRole
+            )
+        );
+        oracle.updatePrice(16_100 * 1e8);
+    }
+
+    function test_RevertWhen_CircuitBreakerTriggered() public {
+        // dibawah batas Rp 10.000
+        int256 tooLow = 9_999 * 1e8;
+        vm.prank(relayer);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                UsdIdrOracle.PriceOutOfBounds.selector,
+                tooLow
+            )
+        );
+        oracle.updatePrice(tooLow);
+
+        int256 tooHigh = 30_001 * 1e8;
+        vm.prank(relayer);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                UsdIdrOracle.PriceOutOfBounds.selector,
+                tooHigh
+            )
+        );
+        oracle.updatePrice(tooHigh);
+    }
+
+    function test_RevertWhen_DeviationTooHigh() public {
+        // naik dari 16.000 ke 17.000 == +6.25% (batas cuma 5%)
+        int256 spikePrice = 17_000 * 1e8;
+
+        vm.prank(relayer);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                UsdIdrOracle.DeviationTooHigh.selector,
+                INITIAL_PRICE,
+                spikePrice,
+                625
+            )
+        );
+        oracle.updatePrice(spikePrice);
+    }
+
+    function test_EmergencySetPriceByAdminByPassesDeviation() public {
+        // naik > 5%, contoh 18.500, hanya bisa diset oleh admin
+        int256 emergencyPrice = 18_500 * 1e8;
+        vm.warp(1_700_003_600);
+
+        vm.prank(admin);
+        oracle.emergencySetPrice(emergencyPrice);
+
+        (uint80 roundId, int256 answer, , uint256 updatedAt, ) = oracle
+            .latestRoundData();
+        assertEq(roundId, 2);
+        assertEq(answer, emergencyPrice);
+        assertEq(updatedAt, 1_700_003_600);
+    }
+
+    function test_SetBoundsUpdatesRules() public {
+        vm.prank(admin);
+        oracle.setBounds(12_000 * 1e8, 25_000 * 1e8, 1_000); // Naikkan batas deviasi jadi 10%
+
+        assertEq(oracle.minAllowedPrice(), 12_000 * 1e8);
+        assertEq(oracle.maxAllowedPrice(), 25_000 * 1e8);
+        assertEq(oracle.maxDeviationBps(), 1_000);
+
+        // Sekarang lompatan +6.25% (17.000) berhasil karena batas baru 10%
+        vm.prank(relayer);
+        oracle.updatePrice(17_000 * 1e8);
+
+        (, int256 answer, , , ) = oracle.latestRoundData();
+        assertEq(answer, 17_000 * 1e8);
+    }
+
+    function testFuzz_UpdatePriceWithinDeviation(int256 deltaBps) public {
+        deltaBps = bound(deltaBps, -500, 500);
+        int256 newPrice = INITIAL_PRICE + (INITIAL_PRICE * deltaBps) / 10_000;
+
+        vm.prank(relayer);
+        oracle.updatePrice(newPrice);
+
+        (, int256 answer, , , ) = oracle.latestRoundData();
+        assertEq(answer, newPrice);
+    }
 }
