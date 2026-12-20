@@ -154,6 +154,14 @@ contract UsdIdrOracle is AccessControl {
         emit BoundsUpdate(newMinPrice, newMaxPrice, newMaxDeviationBps);
     }
 
+    /**
+     * @return roundId  // round terbaru
+     * @return answer   // harga price terbaru
+     * @return startedAt
+     * @return updatedAt
+     * @return anseweredInRound
+     * @dev function untuk melihat data terbaru di contract
+     */
     function latestRoundData()
         external
         view
