@@ -133,6 +133,9 @@ contract UsdIdrOracle is AccessControl {
         );
     }
 
+    /**
+     * @dev function untuk memperbarui deviation
+     */
     function setBounds(
         int256 newMinPrice,
         int256 newMaxPrice,
