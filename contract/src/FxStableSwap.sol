@@ -40,9 +40,21 @@ contract FxStableSwap is AccessControl, Pausable, ReentrancyGuard {
     error InvalidOraclePrice();
     //error sync harga oracle yang terlalu lama
     error StaleOraclePrice(uint256 updatedAt, uint256 currentTimeStamp);
+    error ZeroAmount();
+    error SlippageExceeded(uint256 actualOut, uint256 minOut);
+    error InsufficientPoolLiquidity(uint256 available, uint256 required);
 
     event ParametersUpdated(uint256 newFeeBps, uint256 newMaxPriceAge);
     event OracleUpdated(address oldOracle, address indexed newOracle);
+    event Swapped(
+        address indexed user,
+        address indexed tokenIn,
+        address indexed tokenOut,
+        uint256 amountId,
+        uint256 amountOut,
+        uint256 feeAmount,
+        uint256 oraclePrice
+    );
 
     constructor(
         address admin,
@@ -119,6 +131,108 @@ contract FxStableSwap is AccessControl, Pausable, ReentrancyGuard {
         // menhitung  fee
         feeAmount = Math.mulDiv(grossIdrtOut, feeBps, BPS_DENOMINATOR);
         netIdrtOut = grossIdrtOut - feeAmount;
+    }
+
+    /**
+     * @dev menghitung estimasi dari idrt ke usdt setelah di potong Fee
+     */
+    function quoteIdrtToUsdt(
+        uint256 idrtAmountIn
+    )
+        public
+        view
+        returns (uint256 netUsdtOut, uint256 feeAmount, uint256 oraclePrice)
+    {
+        oraclePrice = _getValidatedPrice(); // price dari oracle
+
+        // menghitung konversinya, dan hasilnya dijadikan  desimal
+        uint256 grossUsdtOut = Math.mulDiv(
+            idrtAmountIn,
+            oraclePrice,
+            DECIMAL_SCALE
+        );
+
+        // menhitung  fee
+        feeAmount = Math.mulDiv(grossUsdtOut, feeBps, BPS_DENOMINATOR);
+        netUsdtOut = grossUsdtOut - feeAmount;
+    }
+
+    /**
+     * @param minIdrtOut batas harga yg diterima pengguna
+     * @dev function untuk swap dari USDT ke IDRT
+     */
+    function swapUsdtToIdrt(
+        uint256 usdtAmountIn,
+        uint256 minIdrtOut
+    ) external nonReentrant whenNotPaused returns (uint256 netIdrtOut) {
+        if (usdtAmountIn == 0) revert ZeroAmount();
+
+        uint256 feeAmount;
+        uint256 oraclePrice;
+        (netIdrtOut, feeAmount, oraclePrice) = quoteUsdtToIdrt(usdtAmountIn);
+
+        if (netIdrtOut < minIdrtOut) {
+            revert SlippageExceeded(netIdrtOut, minIdrtOut);
+        }
+
+        uint256 poolIdrtBalance = idrt.balanceOf(address(this));
+        if (poolIdrtBalance < netIdrtOut) {
+            revert InsufficientPoolLiquidity(poolIdrtBalance, netIdrtOut);
+        }
+
+        //mengambil mUSDT dari user
+        usdt.safeTransferFrom(msg.sender, address(this), usdtAmountIn);
+        //mengirim mUSDT di contract ke user
+        usdt.safeTransfer(msg.sender, netIdrtOut);
+
+        emit Swapped(
+            msg.sender,
+            address(usdt),
+            address(idrt),
+            usdtAmountIn,
+            netIdrtOut,
+            feeAmount,
+            oraclePrice
+        );
+    }
+
+    /**
+     * @param minUsdtOut batas harga yg diterima pengguna
+     * @dev function untuk swap dari IDRT ke USDT
+     */
+    function swapIdrtToUsdt(
+        uint256 idrtAmountIn,
+        uint256 minUsdtOut
+    ) external nonReentrant whenNotPaused returns (uint256 netUsdtOut) {
+        if (idrtAmountIn == 0) revert ZeroAmount();
+
+        uint256 feeAmount;
+        uint256 oraclePrice;
+        (netUsdtOut, feeAmount, oraclePrice) = quoteIdrtToUsdt(idrtAmountIn);
+
+        if (netUsdtOut < minUsdtOut) {
+            revert SlippageExceeded(netUsdtOut, minUsdtOut);
+        }
+
+        uint256 poolUsdtBalance = idrt.balanceOf(address(this));
+        if (poolUsdtBalance < netUsdtOut) {
+            revert InsufficientPoolLiquidity(poolUsdtBalance, netUsdtOut);
+        }
+
+        //mengambil mUSDT dari user
+        usdt.safeTransferFrom(msg.sender, address(this), idrtAmountIn);
+        //mengirim mUSDT di contract ke user
+        usdt.safeTransfer(msg.sender, netUsdtOut);
+
+        emit Swapped(
+            msg.sender,
+            address(usdt),
+            address(idrt),
+            idrtAmountIn,
+            netUsdtOut,
+            feeAmount,
+            oraclePrice
+        );
     }
 
     function _getValidatedPrice() internal view returns (uint256) {
