@@ -46,6 +46,11 @@ contract FxStableSwap is AccessControl, Pausable, ReentrancyGuard {
 
     event ParametersUpdated(uint256 newFeeBps, uint256 newMaxPriceAge);
     event OracleUpdated(address oldOracle, address indexed newOracle);
+    event LiquidityAdded(
+        address indexed provider,
+        uint256 usdtAmount,
+        uint256 idrtAmount
+    );
     event Swapped(
         address indexed user,
         address indexed tokenIn,
@@ -234,6 +239,30 @@ contract FxStableSwap is AccessControl, Pausable, ReentrancyGuard {
             oraclePrice
         );
     }
+
+    /**
+     * @dev menambah luquiditas contract
+     */
+    function addLuquidity(
+        uint256 usdtAmount,
+        uint256 idrtAmount
+    ) external onlyRole(TREASURY_ROLE) {
+        if (usdtAmount == 0 && idrtAmount == 0) revert ZeroAmount();
+        if (usdtAmount > 0) {
+            usdt.safeTransferFrom(msg.sender, address(this), usdtAmount);
+        }
+        if (idrtAmount > 0) {
+            idrt.safeTransferFrom(msg.sender, address(this), idrtAmount);
+        }
+
+        emit LiquidityAdded(msg.sender, usdtAmount, idrtAmount);
+    }
+
+    function removeLiquidity(
+        address to,
+        uint256 usdtAmount,
+        uint256 idrtAmount
+    ) external onlyRole(TREASURY_ROLE) nonReentrant {}
 
     function _getValidatedPrice() internal view returns (uint256) {
         (, int256 answer, , uint256 updatedAt, ) = oracle.latestRoundData();
