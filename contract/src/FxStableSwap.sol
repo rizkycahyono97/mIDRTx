@@ -46,6 +46,11 @@ contract FxStableSwap is AccessControl, Pausable, ReentrancyGuard {
 
     event ParametersUpdated(uint256 newFeeBps, uint256 newMaxPriceAge);
     event OracleUpdated(address oldOracle, address indexed newOracle);
+    event LiquidityRemoved(
+        address indexed recipient,
+        uint256 usdtAmount,
+        uint256 idrtAmount
+    );
     event LiquidityAdded(
         address indexed provider,
         uint256 usdtAmount,
@@ -258,11 +263,70 @@ contract FxStableSwap is AccessControl, Pausable, ReentrancyGuard {
         emit LiquidityAdded(msg.sender, usdtAmount, idrtAmount);
     }
 
+    /**
+     * @dev menarik liquiditas contract
+     */
     function removeLiquidity(
         address to,
         uint256 usdtAmount,
         uint256 idrtAmount
-    ) external onlyRole(TREASURY_ROLE) nonReentrant {}
+    ) external onlyRole(TREASURY_ROLE) nonReentrant {
+        if (to == address(0)) revert ZeroAddress();
+        if (usdtAmount == 0 && idrtAmount == 0) revert ZeroAmount();
+
+        if (usdtAmount > 0) {
+            uint256 availableUsdt = usdt.balanceOf(address(this));
+            if (availableUsdt < usdtAmount) {
+                revert InsufficientPoolLiquidity(availableUsdt, usdtAmount);
+            }
+            usdt.safeTransfer(to, usdtAmount);
+        }
+
+        if (idrtAmount > 0) {
+            uint256 availableIdrt = idrt.balanceOf(address(this));
+            if (availableIdrt < idrtAmount) {
+                revert InsufficientPoolLiquidity(availableIdrt, idrtAmount);
+            }
+            usdt.safeTransfer(to, idrtAmount);
+        }
+
+        emit LiquidityRemoved(to, usdtAmount, idrtAmount);
+    }
+
+    function setParameters(
+        uint256 newFeeBps,
+        uint256 newMaxPriceAge
+    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (newFeeBps > MAX_FEE_BPS) revert InvalidFeeBps();
+        if (newMaxPriceAge == 0) revert InvalidMaxPriceAge();
+
+        feeBps = newFeeBps;
+        maxPriceAge = newMaxPriceAge;
+
+        emit ParametersUpdated(newFeeBps, newMaxPriceAge);
+    }
+
+    function setOracle(
+        address newOracle
+    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (newOracle == address(0)) revert ZeroAddress();
+        if (UsdIdrOracle(newOracle).decimals() != EXPECTED_ORACLE_DECIMALS) {
+            revert InvalidDecimals();
+        }
+
+        address oldOracle = address(oracle);
+        oracle = UsdIdrOracle(newOracle);
+
+        emit OracleUpdated(oldOracle, newOracle);
+    }
+
+    function pause() external onlyRole(PAUSER_ROLE) {
+        _pause();
+    }
+
+    function unpause() external onlyRole(PAUSER_ROLE) {
+        _unpause();
+    }
 
     function _getValidatedPrice() internal view returns (uint256) {
         (, int256 answer, , uint256 updatedAt, ) = oracle.latestRoundData();
